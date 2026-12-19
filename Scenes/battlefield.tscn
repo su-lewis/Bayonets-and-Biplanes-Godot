@@ -106,7 +106,7 @@ position = Vector2(203.33336, 391.1111)
 
 [node name="british_barracks" parent="." unique_id=2036913953 instance=ExtResource("7_uwhxi")]
 z_index = -1
-position = Vector2(1155.0001, 591)
+position = Vector2(1155.0001, 593)
 scale = Vector2(0.4, 0.4)
 
 [node name="InfantryMarker" parent="british_barracks" index="0" unique_id=1781454727]
