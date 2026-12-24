@@ -21,22 +21,31 @@ var is_skidding: bool = false
 var cached_track_points: Array[Vector2] = []
 var com_offset: Vector2 = Vector2.ZERO
 var track_half_length: float = 32.0
+var _left_pt: Vector2 = Vector2(-32.0, 0.0)
+var _right_pt: Vector2 = Vector2(32.0, 0.0)
+var _setup_sprite_scale: Vector2 = Vector2.ONE
 
 # --- REALISM & TUNING PARAMETERS ---
 @export_group("Weight & Rotation")
-@export var gravity_scale: float = 0.60            # Pixel-scale gravity (keeps heavy 28-ton fall/tip timing)
-@export var tank_inertia_factor: float = 6.2       # Higher = slower, heavier pitch up & down
-@export var tank_max_angular_speed: float = 0.52   # ~30 deg/s max pitch speed
+@export var gravity_scale: float = 0.72            # Slightly heavier fall/cresting response
+@export var tank_inertia_factor: float = 5.0       # Lower = more responsive pitch/CoM tilt; higher = heavier
+@export var tank_max_angular_speed: float = 0.75   # Allows real nose-dipping over ridges/craters
 @export var max_pitch_angle: float = 0.78          # ~45 deg hard chassis limit
+@export var com_belly_ratio: float = 0.62          # 0.5 = center, >0.5 = lower belly (more tippy over crests)
 
 @export_group("Traction, Skidding & Stall")
-@export var drive_traction_mu: float = 0.85        # Track grip on dry dirt
-@export var brake_traction_mu: float = 1.05        # Grip when stopped
-@export var skid_traction_mu: float = 0.28         # Low grip when engine cuts out / skidding
-@export var stall_angle: float = 0.62              # ~35.5 deg: engine cuts out if steeper than this
-@export var stall_recover_angle: float = 0.42      # ~24 deg: must settle below this to restart
-@export var stall_overload_delay: float = 0.30     # Seconds at extreme pitch before cut-out
-@export var stall_restart_cooldown: float = 1.60   # Minimum seconds engine stays dead
+@export var drive_traction_mu: float = 0.85
+@export var brake_traction_mu: float = 1.05
+@export var skid_traction_mu: float = 0.28
+@export var stall_angle: float = 0.62
+@export var stall_recover_angle: float = 0.42
+@export var stall_overload_delay: float = 0.30
+@export var stall_restart_cooldown: float = 1.60
+
+@export_group("Hull Contact")
+@export var pitch_projection_gain: float = 0.35    # Gentle CoM-aware pitch correction inside substeps
+@export var max_failsafe_step_rot: float = 0.04    # Caps emergency un-clipping rotation per frame
+@export var hard_clip_margin: float = 2.0          # Only triggers emergency floor past this depth (px * scale)
 
 const SUBSTEPS: int = 2
 const VELOCITY_ITERS: int = 8
@@ -51,11 +60,15 @@ func setup(parent_unit: CharacterBody2D, parent_sprite: Node2D, ground: Polygon2
 	sprite = parent_sprite
 	ground_node = ground
 
+	_setup_sprite_scale = Vector2(
+		absf(sprite.scale.x) if sprite and absf(sprite.scale.x) > 0.001 else 1.0,
+		absf(sprite.scale.y) if sprite and absf(sprite.scale.y) > 0.001 else 1.0
+	)
+
 	var track_node = _find_track_shape(unit)
 	if track_node and track_node is CollisionPolygon2D:
 		var poly = track_node.polygon
 
-		# Flip for enemy team
 		if "is_enemy" in unit and unit.is_enemy:
 			var flipped_poly = PackedVector2Array()
 			for pt in poly:
@@ -69,17 +82,17 @@ func setup(parent_unit: CharacterBody2D, parent_sprite: Node2D, ground: Polygon2
 
 		for pt in poly:
 			var local_pt = unit.to_local(track_node.to_global(pt))
+			if sprite and track_node.get_parent() == sprite:
+				local_pt = Vector2(local_pt.x / _setup_sprite_scale.x, local_pt.y / _setup_sprite_scale.y)
 			local_poly.append(local_pt)
 			if local_pt.x < min_x: min_x = local_pt.x
 			if local_pt.x > max_x: max_x = local_pt.x
 			if local_pt.y < min_y: min_y = local_pt.y
 			if local_pt.y > max_y: max_y = local_pt.y
 
-		# Center of Mass (horizontal center, low belly)
-		com_offset = Vector2((min_x + max_x) * 0.5, lerpf(min_y, max_y, 0.55))
+		com_offset = Vector2((min_x + max_x) * 0.5, lerpf(min_y, max_y, com_belly_ratio))
 		track_half_length = maxf((max_x - min_x) * 0.5, 10.0)
 
-		# Walk hull perimeter (captures flat bottom + Mark 1 front/rear climbing horns)
 		cached_track_points.clear()
 		var track_ceiling_y = lerpf(min_y, max_y, 0.22)
 
@@ -99,11 +112,18 @@ func setup(parent_unit: CharacterBody2D, parent_sprite: Node2D, ground: Polygon2
 
 				var dup = false
 				for existing in cached_track_points:
-					if existing.distance_squared_to(candidate) < 6.25: # < 2.5px
+					if existing.distance_squared_to(candidate) < 6.25:
 						dup = true
 						break
 				if not dup:
 					cached_track_points.append(candidate)
+
+		if not cached_track_points.is_empty():
+			_left_pt = cached_track_points[0]
+			_right_pt = cached_track_points[0]
+			for pt in cached_track_points:
+				if pt.x < _left_pt.x: _left_pt = pt
+				if pt.x > _right_pt.x: _right_pt = pt
 
 func _find_track_shape(node: Node) -> CollisionPolygon2D:
 	if node.has_node("TrackShape") and node.get_node("TrackShape") is CollisionPolygon2D:
@@ -115,7 +135,6 @@ func _find_track_shape(node: Node) -> CollisionPolygon2D:
 			return child as CollisionPolygon2D
 	return null
 
-# --- RIGID-BODY IMPULSE TRACK ENGINE ---
 func apply_physics(delta: float, is_driving: bool) -> void:
 	if not ground_node or not unit.data or cached_track_points.is_empty(): return
 
@@ -139,7 +158,7 @@ func apply_physics(delta: float, is_driving: bool) -> void:
 	var max_pitch: float = max_pitch_angle if is_tank else 0.75
 
 	var slope_eps: float = 3.0 * target_scale
-	var tread_slop: float = 0.8 * target_scale # Tiny 0.8px tread bite keeps flat-ground contact solid
+	var tread_slop: float = 0.75 * target_scale
 
 	# 1. Steep-Slope Engine Cut-Out Logic
 	var abs_rot: float = absf(rot)
@@ -171,18 +190,15 @@ func apply_physics(delta: float, is_driving: bool) -> void:
 		mu = maxf(0.35, drive_traction_mu - current_mud_sink_ratio * 0.35)
 	elif is_stalled:
 		desired_hull_speed = 0.0
-		mu = skid_traction_mu # Stalled tank loses bite and skids down steep slopes
+		mu = skid_traction_mu
 
 	var any_contact: bool = false
 	var any_skidding: bool = false
-	var deepest_pen: float = 0.0
 
 	# --- SUB-STEPPED RIGID-BODY SOLVER ---
 	for _step in range(SUBSTEPS):
-		# Apply Gravity
 		vertical_velocity += eff_gravity * sub_dt
 
-		# Collect active ground contacts
 		var contacts: Array[Dictionary] = []
 		for pt in cached_track_points:
 			var r_world: Vector2 = ((pt - com_offset) * target_scale).rotated(rot)
@@ -194,11 +210,8 @@ func apply_physics(delta: float, is_driving: bool) -> void:
 				var h_l: float = gy_origin + ground_node.get_exact_height(p_world.x - slope_eps - gx_origin)
 				var h_r: float = gy_origin + ground_node.get_exact_height(p_world.x + slope_eps - gx_origin)
 				var normal: Vector2 = Vector2(h_r - h_l, -2.0 * slope_eps).normalized()
-				var tangent: Vector2 = Vector2(-normal.y, normal.x) # Points right on flat ground
-				var pen_n: float = pen_y * maxf(-normal.y, 0.15)
-
-				if pen_y > deepest_pen:
-					deepest_pen = pen_y
+				var tangent: Vector2 = Vector2(-normal.y, normal.x)
+				var pen_n: float = pen_y * maxf(-normal.y, 0.25)
 
 				contacts.append({
 					"pt": pt,
@@ -213,23 +226,20 @@ func apply_physics(delta: float, is_driving: bool) -> void:
 		if not contacts.is_empty():
 			any_contact = true
 			var num_contacts: float = float(contacts.size())
-			# Finite engine torque prevents climbing sheer vertical cliffs smoothly
 			var max_engine_impulse: float = (unit.data.move_speed * 6.5 * sub_dt) if active_drive else 999999.0
 
-			# 2A. Sequential Impulse Velocity Solver (Normal + Friction/Drive)
+			# 2A. Sequential Impulse Velocity Solver
 			for _iter in range(VELOCITY_ITERS):
 				for c in contacts:
 					var r: Vector2 = c["r"]
 					var n: Vector2 = c["n"]
 					var t: Vector2 = c["t"]
 
-					# Velocity of contact point on hull
 					var vp: Vector2 = Vector2(
 						velocity_x - angular_velocity * r.y,
 						vertical_velocity + angular_velocity * r.x
 					)
 
-					# --- Normal Impulse (prevents sinking into ground) ---
 					var vn: float = vp.dot(n)
 					var rn_cross: float = r.x * n.y - r.y * n.x
 					var k_eff_n: float = 1.0 + (rn_cross * rn_cross) / inertia_sq
@@ -245,13 +255,11 @@ func apply_physics(delta: float, is_driving: bool) -> void:
 					vertical_velocity += imp_n.y
 					angular_velocity += (r.x * imp_n.y - r.y * imp_n.x) / inertia_sq
 
-					# Recompute point velocity after normal impulse
 					vp = Vector2(
 						velocity_x - angular_velocity * r.y,
 						vertical_velocity + angular_velocity * r.x
 					)
 
-					# --- Tangential Friction / Track Drive Impulse ---
 					var vt: float = vp.dot(t)
 					var rt_cross: float = r.x * t.y - r.y * t.x
 					var k_eff_t: float = 1.0 + (rt_cross * rt_cross) / inertia_sq
@@ -259,7 +267,6 @@ func apply_physics(delta: float, is_driving: bool) -> void:
 					var delta_jt: float = (desired_hull_speed - vt) / k_eff_t
 					var max_fric: float = mu * c["jn"]
 
-					# Cap forward driving force to realistic engine torque
 					if active_drive and (delta_jt * move_dir > 0.0):
 						max_fric = minf(max_fric, max_engine_impulse / num_contacts)
 
@@ -273,7 +280,6 @@ func apply_physics(delta: float, is_driving: bool) -> void:
 					vertical_velocity += imp_t.y
 					angular_velocity += (r.x * imp_t.y - r.y * imp_t.x) / inertia_sq
 
-			# Detect skidding (sliding down/backward faster than tread grip can hold)
 			for c in contacts:
 				var r: Vector2 = c["r"]
 				var t: Vector2 = c["t"]
@@ -283,32 +289,28 @@ func apply_physics(delta: float, is_driving: bool) -> void:
 					any_skidding = true
 					break
 
-			angular_velocity *= exp(-2.5 * sub_dt)
+			angular_velocity *= exp(-2.2 * sub_dt)
 		else:
-			# Airborne: heavy nose carries momentum with gentle nose-down bias
-			var natural_fall: float = 0.25 * move_dir
+			# Airborne: CoM-driven pitch momentum + slight nose-down bias
+			var natural_fall: float = 0.30 * move_dir
 			var air_diff: float = wrapf(natural_fall - rot, -PI, PI)
-			angular_velocity += air_diff * 1.2 * sub_dt
-			angular_velocity *= exp(-0.8 * sub_dt)
+			angular_velocity += air_diff * 1.4 * sub_dt
+			angular_velocity *= exp(-0.6 * sub_dt)
 
-		# Clamp rotational speed so heavy steel never whips quickly
 		angular_velocity = clampf(angular_velocity, -max_w, max_w)
 
-		# Integrate positions
 		com_world.x += velocity_x * sub_dt
 		com_world.y += vertical_velocity * sub_dt
-		rot += angular_velocity * sub_dt
+		rot = clampf(rot + angular_velocity * sub_dt, -max_pitch, max_pitch)
 
-		if rot >= max_pitch:
-			rot = max_pitch
-			if angular_velocity > 0.0: angular_velocity = 0.0
-		elif rot <= -max_pitch:
-			rot = -max_pitch
-			if angular_velocity < 0.0: angular_velocity = 0.0
-
-		# 2B. Split-Impulse Position Solver (guarantees front/back never stay inside ground)
+		# 2B. Split-Impulse Position Solver (gentle, preserves weight & tilt)
 		if not contacts.is_empty():
 			for _p_iter in range(POSITION_ITERS):
+				var left_pen: float = 0.0
+				var right_pen: float = 0.0
+				var has_left: bool = false
+				var has_right: bool = false
+
 				for c in contacts:
 					var pt: Vector2 = c["pt"]
 					var r_world: Vector2 = ((pt - com_offset) * target_scale).rotated(rot)
@@ -316,21 +318,28 @@ func apply_physics(delta: float, is_driving: bool) -> void:
 
 					var dirt_y: float = gy_origin + ground_node.get_exact_height(p_world.x - gx_origin)
 					var pen_y: float = p_world.y - dirt_y
-					if pen_y <= 0.0:
+					if pen_y <= tread_slop:
 						continue
 
 					var n: Vector2 = c["n"]
-					var pen_n: float = pen_y * maxf(-n.y, 0.15)
-					if pen_n <= tread_slop:
-						continue
-
 					var rn_cross: float = r_world.x * n.y - r_world.y * n.x
 					var k_eff: float = 1.0 + (rn_cross * rn_cross) / inertia_sq
-					var corr: float = ((pen_n - tread_slop) * 0.55) / k_eff
+					var corr: float = ((pen_y - tread_slop) * 0.45) / k_eff
 
-					com_world += n * corr
-					var d_rot: float = (rn_cross * corr) / inertia_sq
+					com_world += n * corr * 0.65
+					var d_rot: float = ((rn_cross * corr) / inertia_sq) * pitch_projection_gain
 					rot = clampf(rot + d_rot, -max_pitch, max_pitch)
+
+					if r_world.x < -scaled_half_len * 0.25:
+						has_left = true
+						left_pen = maxf(left_pen, pen_y)
+					elif r_world.x > scaled_half_len * 0.25:
+						has_right = true
+						right_pen = maxf(right_pen, pen_y)
+
+				if has_left and has_right and (left_pen > tread_slop or right_pen > tread_slop):
+					var d_rot_end: float = clampf(((left_pen - right_pen) / maxf(scaled_half_len * 2.0, 1.0)) * 0.25, -0.02, 0.02)
+					rot = clampf(rot + d_rot_end, -max_pitch, max_pitch)
 
 	is_skidding = any_skidding
 
@@ -344,7 +353,35 @@ func apply_physics(delta: float, is_driving: bool) -> void:
 			if pen > crush_thresh:
 				ground_node.crush_dirt(p_world.x, minf((pen - crush_thresh) * 0.5, 4.0) * delta)
 
-	# 3. Final Transform & Hard Floor Failsafe
+	# 3. Emergency Anti-Clip Only (leaves normal CoM tilt & suspension intact)
+	var hard_limit: float = hard_clip_margin * target_scale
+	for _pass in range(2):
+		var max_pen: float = 0.0
+		var worst_left_pen: float = 0.0
+		var worst_right_pen: float = 0.0
+
+		for pt in cached_track_points:
+			var r_world: Vector2 = ((pt - com_offset) * target_scale).rotated(rot)
+			var p_world: Vector2 = com_world + r_world
+			var dirt_y: float = gy_origin + ground_node.get_exact_height(p_world.x - gx_origin)
+			var pen: float = p_world.y - dirt_y
+			if pen > max_pen:
+				max_pen = pen
+			if r_world.x < 0.0:
+				worst_left_pen = maxf(worst_left_pen, pen)
+			else:
+				worst_right_pen = maxf(worst_right_pen, pen)
+
+		if max_pen <= hard_limit:
+			break
+
+		var d_rot: float = clampf(((worst_left_pen - worst_right_pen) / maxf(scaled_half_len * 2.0, 1.0)) * 0.5, -max_failsafe_step_rot, max_failsafe_step_rot)
+		rot = clampf(rot + d_rot, -max_pitch, max_pitch)
+		com_world.y -= (max_pen - hard_limit) * 0.65
+		if vertical_velocity > 0.0:
+			vertical_velocity *= 0.35
+		angular_velocity *= 0.5
+
 	unit.global_position = com_world - (com_offset * target_scale).rotated(rot)
 	sprite.rotation = rot
 
@@ -354,11 +391,6 @@ func apply_physics(delta: float, is_driving: bool) -> void:
 		var dirt_y: float = gy_origin + ground_node.get_exact_height(p_world.x - gx_origin)
 		var pen: float = p_world.y - dirt_y
 		if pen > final_deepest: final_deepest = pen
-
-	var hard_limit: float = 2.0 * target_scale
-	if final_deepest > hard_limit:
-		unit.global_position.y -= (final_deepest - hard_limit)
-		if vertical_velocity > 0.0: vertical_velocity = 0.0
 
 	current_speed = velocity_x * move_dir
 	unit.velocity = Vector2(velocity_x, vertical_velocity)

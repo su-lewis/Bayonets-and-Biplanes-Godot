@@ -33,7 +33,9 @@ plane_marker = NodePath("british_factory/PlaneMarker")
 [node name="Camera2D" type="Camera2D" parent="." unique_id=1640978505]
 position = Vector2(960, 540)
 limit_left = 0
-limit_right = 20000
+limit_top = -1500
+limit_right = 30000
+limit_bottom = 1400
 limit_smoothed = true
 editor_draw_limits = true
 script = ExtResource("3_tkjg1")
