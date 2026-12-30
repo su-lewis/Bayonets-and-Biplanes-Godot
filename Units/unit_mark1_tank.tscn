@@ -9,6 +9,7 @@ size = Vector2(767, 183)
 
 [node name="Tank" type="CharacterBody2D" unique_id=112666923]
 collision_layer = 2
+collision_mask = 0
 script = ExtResource("1_c6epr")
 
 [node name="Sprite2D" type="Sprite2D" parent="." unique_id=437064525]

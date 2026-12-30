@@ -5,14 +5,11 @@
 
 [resource]
 script = ExtResource("2_v0uhp")
-unit_name = null
+unit_name = "Biplane Support"
 scene = ExtResource("1_5mdia")
 cost = 120
 spawn_facility = 2
-max_hp = null
-damage = null
-attack_cooldown = null
-attack_range = null
+max_hp = 120.0
 move_speed = 200.0
 walk_out_distance = 0.0
 is_flying = true

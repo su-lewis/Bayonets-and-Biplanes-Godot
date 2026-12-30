@@ -6,6 +6,7 @@
 
 [resource]
 script = ExtResource("1_f5rnm")
+unit_name = "Mark I Tank"
 scene = ExtResource("1_lra46")
 cost = 250
 spawn_facility = 1

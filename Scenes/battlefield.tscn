@@ -22,18 +22,21 @@ width = 256
 height = 256
 fill_to = Vector2(0, 1)
 
-[node name="Battlefield" type="Node2D" unique_id=1725853040 node_paths=PackedStringArray("ground_lanes", "low_sky_lane", "infantry_marker", "tank_marker", "plane_marker")]
+[node name="Battlefield" type="Node2D" unique_id=1725853040 node_paths=PackedStringArray("ground_lanes", "low_sky_lane", "infantry_marker", "tank_marker", "plane_marker", "enemy_infantry_marker", "enemy_tank_marker", "enemy_plane_marker")]
 script = ExtResource("3_vsh2u")
 ground_lanes = [NodePath("Lanes/TopLane"), NodePath("Lanes/MiddleLane"), NodePath("Lanes/BottomLane")]
 low_sky_lane = NodePath("Lanes/LowSky")
 infantry_marker = NodePath("british_barracks/InfantryMarker")
 tank_marker = NodePath("british_factory/TankMarker")
 plane_marker = NodePath("british_factory/PlaneMarker")
+enemy_infantry_marker = NodePath("german_barracks/InfantryMarker")
+enemy_tank_marker = NodePath("german_factory/TankMarker")
+enemy_plane_marker = NodePath("german_factory/PlaneMarker")
 
 [node name="Camera2D" type="Camera2D" parent="." unique_id=1640978505]
 position = Vector2(960, 540)
 limit_left = 0
-limit_right = 20000
+limit_right = 13500
 limit_smoothed = true
 editor_draw_limits = true
 script = ExtResource("3_tkjg1")
@@ -96,7 +99,6 @@ uv = PackedVector2Array(0, 0, 80, 0, 160, 0, 240, 0, 320, 0, 400, 0, 480, 0, 560
 z_index = -1
 position = Vector2(436, 387.00003)
 scale = Vector2(0.9, 0.9)
-script = null
 
 [node name="PlaneMarker" parent="british_factory" index="0" unique_id=2012376125]
 position = Vector2(558.8889, -23.33334)
@@ -117,7 +119,6 @@ z_index = -1
 position = Vector2(11981.999, 360)
 scale = Vector2(0.55, 0.55)
 flip_h = true
-script = null
 
 [node name="german_barracks" parent="." unique_id=622011566 instance=ExtResource("9_y3su5")]
 z_index = -1

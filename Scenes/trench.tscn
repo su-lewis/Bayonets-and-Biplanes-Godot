@@ -3,7 +3,7 @@
 [ext_resource type="Script" uid="uid://bo4ypw7kpylbu" path="res://Scripts/trench.gd" id="1_yrw1n"]
 
 [sub_resource type="RectangleShape2D" id="RectangleShape2D_uaeut"]
-size = Vector2(754.5, 767)
+size = Vector2(1836, 376)
 
 [node name="Node2D" type="Node2D" unique_id=434596820]
 
@@ -11,5 +11,4 @@ size = Vector2(754.5, 767)
 script = ExtResource("1_yrw1n")
 
 [node name="CollisionShape2D" type="CollisionShape2D" parent="Area2D" unique_id=632292739]
-position = Vector2(1009, 694)
 shape = SubResource("RectangleShape2D_uaeut")

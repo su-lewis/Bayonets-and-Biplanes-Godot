@@ -8,10 +8,13 @@ size = Vector2(238.5, 110.5)
 
 [node name="Biplane" type="CharacterBody2D" unique_id=1701208706]
 collision_layer = 4
+collision_mask = 0
+script = ExtResource("2_c70vm")
+unit_type = 150
 script = ExtResource("2_c70vm")
 
 [node name="Sprite2D" type="Sprite2D" parent="." unique_id=2137148591]
-scale = Vector2(0.13, 0.13)
+scale = Vector2(0.5, 0.5)
 texture = ExtResource("2_3hadi")
 offset = Vector2(0, -417)
 
